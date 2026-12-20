@@ -2,7 +2,7 @@
 
 organization := "com.phasmidsoftware"
 
-version := "1.11.1"
+version := "1.12.0"
 
 val scalaVersionNumber  = "3.9.0" // the current LTS
 val scalaTestVersion    = "3.2.20"
@@ -35,8 +35,9 @@ mimaPreviousArtifacts := Set(organization.value %% moduleName.value % previousRe
 // checked that mimaReportBinaryIssues is still clean without them.
 // See https://github.com/rchillyard/Visitor/issues/50
 //
-// At present there are none, so the directory itself is absent (git does not track an empty
-// directory). The next deliberate break must recreate src/main/mima-filters/.
+// At present there is one: 1.11.0.backwards.excludes, carrying 1.12.0's seventeen, for
+// IndexedPrioQueue ceasing to be a case class and BinaryHeap losing its tracking (#67). DELETE IT
+// at 1.12.0's post-release; between releases the right state is no file and no directory.
 
 // ============================================================================
 // COMPILER OPTIONS

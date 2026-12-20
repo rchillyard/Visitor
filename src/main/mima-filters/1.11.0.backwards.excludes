@@ -1,0 +1,29 @@
+# 1.12.0: IndexedPrioQueue becomes a thin handle on a mutable heap, made persistent by rerooting (#67).
+#
+# It stops being a case class. Its fields were package-private and its constructor private, so
+# none of the removed members (the Product methods, _1/_2/_3, unapply, fromProduct, the Mirror
+# on the companion) could have been used meaningfully from outside; structural equality over a
+# handle on shared mutable state would be misleading anyway, so it is not kept. It is also final.
+#
+# BinaryHeap's three *Tracked methods existed only so that IndexedPrioQueue could repair its
+# immutable index; nothing else used them, and BinaryHeap is private[core]. MiMa sees them only
+# because PrioQueue's case-class accessor _1 exposes BinaryHeap in a public signature.
+#
+# DELETE THIS FILE at 1.12.0's post-release, once previousRelease has reached 1.12.0 (#50).
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.phasmidsoftware.visitor.core.BinaryHeap.insertTracked(java.lang.Object)scala.Tuple2")
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.phasmidsoftware.visitor.core.BinaryHeap.removeMinTracked()scala.Tuple3")
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.phasmidsoftware.visitor.core.BinaryHeap.replaceTracked(Int,java.lang.Object)scala.Tuple2")
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.phasmidsoftware.visitor.core.IndexedPrioQueue._1()com.phasmidsoftware.visitor.core.BinaryHeap")
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.phasmidsoftware.visitor.core.IndexedPrioQueue._2()scala.collection.immutable.Map")
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.phasmidsoftware.visitor.core.IndexedPrioQueue._3()com.phasmidsoftware.visitor.core.NodeIdentity")
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.phasmidsoftware.visitor.core.IndexedPrioQueue.canEqual(java.lang.Object)Boolean")
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.phasmidsoftware.visitor.core.IndexedPrioQueue.fromProduct(scala.Product)com.phasmidsoftware.visitor.core.IndexedPrioQueue")
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.phasmidsoftware.visitor.core.IndexedPrioQueue.productArity()Int")
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.phasmidsoftware.visitor.core.IndexedPrioQueue.productElement(Int)java.lang.Object")
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.phasmidsoftware.visitor.core.IndexedPrioQueue.productElementName(Int)java.lang.String")
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.phasmidsoftware.visitor.core.IndexedPrioQueue.productElementNames()scala.collection.Iterator")
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.phasmidsoftware.visitor.core.IndexedPrioQueue.productIterator()scala.collection.Iterator")
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.phasmidsoftware.visitor.core.IndexedPrioQueue.productPrefix()java.lang.String")
+ProblemFilters.exclude[DirectMissingMethodProblem]("com.phasmidsoftware.visitor.core.IndexedPrioQueue.unapply(com.phasmidsoftware.visitor.core.IndexedPrioQueue)com.phasmidsoftware.visitor.core.IndexedPrioQueue")
+ProblemFilters.exclude[FinalClassProblem]("com.phasmidsoftware.visitor.core.IndexedPrioQueue")
+ProblemFilters.exclude[MissingTypesProblem]("com.phasmidsoftware.visitor.core.IndexedPrioQueue$")
