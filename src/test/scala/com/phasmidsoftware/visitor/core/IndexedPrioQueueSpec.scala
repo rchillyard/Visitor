@@ -7,13 +7,19 @@ import org.scalatest.matchers.should.Matchers
   * Tests for [[IndexedPrioQueue]] — the indexed priority queue ADT layer.
   *
   * IndexedPrioQueue extends the [[PrioQueue]] contract with:
-  *   - deduplication on `offer` (one entry per key)
-  *   - `decreaseKey` — O(n log n) re-prioritisation of an existing entry
-  *   - `contains` — O(1) membership test
+  *   - one entry per node, as its [[NodeIdentity]] defines one: `offer` of a queued node lowers
+  *     its entry if the new element sorts first, and is a no-op otherwise
+  *   - `decreaseKey` — O(log n) re-prioritisation of an existing entry
+  *   - `contains` — O(1) membership test, by node
   *
-  * These are the operations required by [[CostUpdate]] in Dijkstra/Prim traversals.
+  * Most tests use `Int` elements with [[NodeIdentity.element]], where a node is the element and
+  * the behaviour is what it was before 1.11.0. The keyed tests at the end use `(cost, vertex)`
+  * elements with [[NodeIdentity.bySecond]], which is what #62 is about.
   */
 class IndexedPrioQueueSpec extends AnyFlatSpec with Matchers:
+
+  // Stated, not defaulted: IndexedPrioQueue deliberately has no default identity (#62).
+  private given NodeIdentity[Int] = NodeIdentity.element
 
   // -----------------------------------------------------------------------
   // Construction
@@ -175,11 +181,84 @@ class IndexedPrioQueueSpec extends AnyFlatSpec with Matchers:
     pq1.size shouldBe 3
 
   // -----------------------------------------------------------------------
-  // TupleVisitedSet — for (E, V) weighted frontiers
+  // Keyed by vertex: (cost, vertex) elements with NodeIdentity.bySecond (#62)
   // -----------------------------------------------------------------------
 
-  "TupleVisitedSet" should "track visited-ness on the vertex component only" in:
-    val vs: VisitedSet[(Int, String)] = summon[VisitedSet[(Int, String)]]
+  // Ordered by cost alone, as Gryphon's weighted traversals order their frontier.
+  private given Ordering[(Int, String)] = Ordering.by(_._1)
+  private val byVertex: NodeIdentity[(Int, String)] = NodeIdentity.bySecond
+
+  private def keyed: IndexedPrioQueue[(Int, String)] = IndexedPrioQueue.empty[(Int, String)](using summon, byVertex)
+
+  private def drain[T](q: IndexedPrioQueue[T]): List[T] =
+    Iterator.unfold(q)(q => if q.isEmpty then None else Some(q.take)).toList
+
+  "IndexedPrioQueue keyed by vertex" should "lower a queued vertex when a cheaper element is offered" in:
+    val pq = keyed.offer((5, "w")).offer((3, "w"))
+    pq.size shouldBe 1
+    pq.head shouldBe (3, "w")
+
+  it should "ignore a dearer element for a queued vertex" in:
+    val pq = keyed.offer((3, "w")).offer((5, "w"))
+    pq.size shouldBe 1
+    pq.head shouldBe (3, "w")
+
+  it should "ignore an equally cheap element for a queued vertex" in:
+    // Strictly first, not first-or-equal: an equal offer must not displace the entry already there.
+    val pq = keyed.offer((3, "w")).offer((3, "w"))
+    pq.size shouldBe 1
+
+  it should "reorder the heap when an offer lowers a vertex below others" in:
+    val pq = keyed.offer((2, "a")).offer((4, "b")).offer((9, "c")).offer((1, "c"))
+    drain(pq) shouldBe List((1, "c"), (2, "a"), (4, "b"))
+
+  it should "answer contains by vertex, whatever the cost asked about" in:
+    val pq = keyed.offer((5, "w"))
+    pq.contains((5, "w")) shouldBe true
+    pq.contains((99, "w")) shouldBe true
+    pq.contains((5, "x")) shouldBe false
+
+  it should "forget a vertex once it is taken, so it can be queued again" in:
+    val (t, pq) = keyed.offer((5, "w")).offer((7, "x")).take
+    t shouldBe (5, "w")
+    pq.contains((0, "w")) shouldBe false
+    pq.offer((6, "w")).size shouldBe 2
+
+  it should "find decreaseKey's old entry by vertex" in:
+    val pq = keyed.offer((5, "w")).offer((7, "x")).decreaseKey((0, "x"), (1, "x"))
+    drain(pq) shouldBe List((1, "x"), (5, "w"))
+
+  it should "refuse a decreaseKey that would leave two entries for one node" in:
+    // With element identity, decreaseKey(30, 10) renames 30 to 10 -- and 10 is already queued.
+    val pq = IndexedPrioQueue.empty[Int].offer(10).offer(30)
+    an[IllegalArgumentException] should be thrownBy pq.decreaseKey(30, 10)
+
+  it should "hold one entry per vertex and yield each vertex's cheapest cost, over random operations" in:
+    // A model check: a reference map from vertex to best cost offered since it was last taken.
+    // The queue must agree with it on size, on membership, and on what take returns.
+    val random = new scala.util.Random(62)
+    val vertices = Vector.tabulate(12)(i => s"v$i")
+    val (pq, model) = (1 to 4000).foldLeft((keyed, Map.empty[String, Int])) { case ((q, m), _) =>
+      if random.nextInt(3) == 0 && !q.isEmpty then
+        val ((c, v), q2) = q.take
+        m.values.min shouldBe c
+        m(v) shouldBe c
+        (q2, m - v)
+      else
+        val v = vertices(random.nextInt(vertices.size))
+        val c = random.nextInt(100)
+        (q.offer((c, v)), m.updated(v, m.get(v).fold(c)(math.min(_, c))))
+    }
+    pq.size shouldBe model.size
+    for v <- vertices do pq.contains((0, v)) shouldBe model.contains(v)
+    drain(pq).map(_._1) shouldBe model.values.toList.sorted
+
+  // -----------------------------------------------------------------------
+  // VisitedSet identity
+  // -----------------------------------------------------------------------
+
+  "VisitedSet.keyed with bySecond" should "track visited-ness on the vertex component only" in:
+    val vs: VisitedSet[(Int, String)] = VisitedSet.keyed(NodeIdentity.bySecond)
     vs.isVisited((1, "a")) shouldBe false
     val vs2 = vs.markVisited((1, "a"))
     vs2.isVisited((1, "a")) shouldBe true
@@ -187,3 +266,9 @@ class IndexedPrioQueueSpec extends AnyFlatSpec with Matchers:
     vs2.isVisited((99, "a")) shouldBe true
     // Different vertex — not visited
     vs2.isVisited((1, "b")) shouldBe false
+
+  "The default VisitedSet for a tuple" should "treat the whole tuple as the node (#63)" in:
+    // Until 1.11.0 a more specific given keyed every tuple on its second component.
+    val vs = summon[VisitedSet[(Int, String)]].markVisited((1, "a"))
+    vs.isVisited((1, "a")) shouldBe true
+    vs.isVisited((99, "a")) shouldBe false

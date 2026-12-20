@@ -132,16 +132,17 @@ given Frontier[PrioQueue] with
 /**
   * Indexed priority-queue frontier: best-first traversal using [[IndexedPrioQueue]].
   *
-  * Duplicates are not permitted — `offer` is a no-op if the element is already
-  * present. Supports `decreaseKey` via [[CostUpdate]]. Used by `bestFirstWeighted`
-  * (Dijkstra, Prim).
+  * One entry per node, as the queue's [[NodeIdentity]] defines it: offering an element
+  * whose node is already queued lowers that entry if the new element sorts first, and is a
+  * no-op otherwise. Used by `bestFirstWeighted` (Dijkstra, Prim, A*).
   *
-  * Supply `given IndexedPrioQueue[T] = IndexedPrioQueue.empty[T]` at the call site.
+  * Supply `given IndexedPrioQueue[T] = IndexedPrioQueue.empty[T]` at the call site, with a
+  * `NodeIdentity[T]` in scope.
   */
 given Frontier[IndexedPrioQueue] with
   def empty[T]: IndexedPrioQueue[T] =
     throw new UnsupportedOperationException(
-      "Supply an explicit `given IndexedPrioQueue[T] = IndexedPrioQueue.empty[T]` at the call site."
+      "Supply an explicit `given IndexedPrioQueue[T] = IndexedPrioQueue.empty[T]` at the call site, with a NodeIdentity[T] in scope."
     )
   def offer[T](f: IndexedPrioQueue[T])(t: T): IndexedPrioQueue[T] = f.offer(t)
 

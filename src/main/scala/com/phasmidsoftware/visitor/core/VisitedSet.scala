@@ -27,7 +27,7 @@ object VisitedSet:
     *
     * @tparam V the node type
     */
-  def empty[V]: VisitedSet[V] = SetVisitedSet(Set.empty)
+  def empty[V]: VisitedSet[V] = KeyedVisitedSet(Set.empty, NodeIdentity.element)
 
   /**
     * A `VisitedSet` containing exactly `visited`, built in O(1).
@@ -44,56 +44,41 @@ object VisitedSet:
     * @param visited the nodes to mark as already visited
     * @tparam V the node type
     */
-  def from[V](visited: Set[V]): VisitedSet[V] = SetVisitedSet(visited)
+  def from[V](visited: Set[V]): VisitedSet[V] = KeyedVisitedSet(visited.toSet[Any], NodeIdentity.element)
 
-/** Default given: immutable Set-backed VisitedSet for plain node types. */
-given [V]: VisitedSet[V] = SetVisitedSet(Set.empty)
-
-/**
-  * Immutable `VisitedSet` implementation backed by a Scala `Set`.
-  *
-  * Membership and insertion semantics are determined by the underlying set.
-  * Marking a value as visited returns a new visited-set instance and leaves the
-  * original instance unchanged.
-  *
-  * @tparam V the node type tracked by this visited set
-  */
-private case class SetVisitedSet[V](visited: Set[V]) extends VisitedSet[V]:
-  def isVisited(v: V): Boolean = visited.contains(v)
-  def markVisited(v: V): VisitedSet[V] = copy(visited + v)
+  /**
+    * A `VisitedSet` that records nodes by `identity`.
+    *
+    * Use this, with the same identity the frontier uses, whenever the frontier element carries
+    * more than the node: a `(cost, vertex)` element, say, whose node is the vertex. Inside
+    * `Traversal.bestFirstWeighted` this is done for you, from the queue's own identity.
+    *
+    * @param identity what makes two elements the same node
+    * @tparam V the element type
+    */
+  def keyed[V](identity: NodeIdentity[V]): VisitedSet[V] = KeyedVisitedSet(Set.empty, identity)
 
 /**
-  * A `VisitedSet` for `(E, V)` frontier tuples used in weighted traversals
-  * (Dijkstra, Prim). Visited-ness is tracked on the vertex `V` alone —
-  * the cost component `E` is ignored — so that stale (higher-cost) copies
-  * of the same vertex in the frontier are correctly recognised as already visited.
+  * Default given: a node is the element itself.
   *
-  * This given has higher priority than the plain `VisitedSet[V]` given because
-  * it is more specific: it matches only `(E, V)` pairs, not arbitrary `V`.
-  * It is resolved automatically whenever `Traversal` is invoked with a tuple
-  * frontier element type.
-  *
-  * @tparam E the cost / edge-weight type
-  * @tparam V the vertex type
+  * Until 1.11.0 there was a second, more specific given for `VisitedSet[(E, V)]` that keyed every
+  * tuple on its second component. Being chosen by the shape of the type, it applied to tuples
+  * that were not `(cost, vertex)` at all, so a traversal over `(x, y)` nodes saw only its start
+  * (#63). Identity is now chosen, not inferred: see [[NodeIdentity]].
   */
-given [E, V]: VisitedSet[(E, V)] = TupleVisitedSet(Set.empty)
+given [V]: VisitedSet[V] = VisitedSet.empty
 
 /**
-  * Visited-set implementation for values represented as `(E, V)` tuples.
+  * The one `VisitedSet` implementation: an immutable set of node keys, as `identity` defines them.
   *
-  * This implementation treats the second tuple component as the identity of the
-  * visited node and ignores the first component when testing or recording
-  * visitation. It is useful when traversal items carry auxiliary information,
-  * such as an edge, label, or predecessor, alongside the actual vertex to be
-  * tracked.
+  * It replaces `SetVisitedSet`, which was this with the element as its own key, and
+  * `TupleVisitedSet`, which was this with the second component as the key and was selected by
+  * type shape (#63).
   *
-  * The set is immutable: marking a tuple as visited returns a new visited-set
-  * instance containing the tuple's second component.
-  *
-  * @tparam E the type of the auxiliary tuple component
-  * @tparam V the type of the visited node component
-  * @param visited the set of node components already visited
+  * @param visited  the keys of the nodes visited so far
+  * @param identity what makes two elements the same node
+  * @tparam V the element type
   */
-private case class TupleVisitedSet[E, V](visited: Set[V]) extends VisitedSet[(E, V)]:
-  def isVisited(ev: (E, V)): Boolean = visited.contains(ev._2)
-  def markVisited(ev: (E, V)): VisitedSet[(E, V)] = copy(visited + ev._2)
+private case class KeyedVisitedSet[V](visited: Set[Any], identity: NodeIdentity[V]) extends VisitedSet[V]:
+  def isVisited(v: V): Boolean = visited.contains(identity.key(v))
+  def markVisited(v: V): VisitedSet[V] = copy(visited = visited + identity.key(v))
