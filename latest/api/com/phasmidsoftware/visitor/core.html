@@ -1268,12 +1268,6 @@
               <dd class="body-medium">
                <div class="mono-small-block supertypes">
                 <div>
-                 trait <span data-unresolved-link="" t="n">Product</span>
-                </div>
-                <div>
-                 trait <span data-unresolved-link="" t="n">Mirror</span>
-                </div>
-                <div>
                  class <span data-unresolved-link="" t="n">Object</span>
                 </div>
                 <div>
@@ -1300,12 +1294,12 @@
           </div>
          </div>
         </div>
-        <div class="documentableElement" data-f-keywords="case">
+        <div class="documentableElement" data-f-keywords="final">
          <div class="documentableElement-expander">
           <button class="icon-button ar show-content"></button>
           <div class="header monospace mono-medium">
            <div class="signature">
-            <span class="signature-short"><span class="modifiers"><span t="k">case </span></span><span class="kind"><span t="k">class </span></span><a href="core/IndexedPrioQueue.html" t="n" class="documentableName ">IndexedPrioQueue</a>[<span t="k"></span><span data-unresolved-link="" t="t">T</span>]<span t="k"> extends </span><a href="core/AbstractPrioQueue.html" t="t">AbstractPrioQueue</a>[<span t="t">T</span>]</span><span class="signature-long"></span>
+            <span class="signature-short"><span class="modifiers"><span t="k">final </span></span><span class="kind"><span t="k">class </span></span><a href="core/IndexedPrioQueue.html" t="n" class="documentableName ">IndexedPrioQueue</a>[<span t="k"></span><span data-unresolved-link="" t="t">T</span>]<span t="k"> extends </span><a href="core/AbstractPrioQueue.html" t="t">AbstractPrioQueue</a>[<span t="t">T</span>]</span><span class="signature-long"></span>
            </div>
           </div>
          </div>
@@ -1315,16 +1309,18 @@
            <div class="originInfo"></div>
            <div class="memberDocumentation">
             <div class="documentableBrief doc">
-             <p>An immutable indexed priority queue ADT backed by <span data-unresolved-link="">BinaryHeap</span>.</p>
+             <p>An immutable indexed priority queue: one entry per node, O(log n) <code>offer</code>, <code>take</code> and <code>decreaseKey</code>, and O(1) <code>contains</code>.</p>
             </div>
             <div class="cover">
              <div class="doc">
-              <p>An immutable indexed priority queue ADT backed by <span data-unresolved-link="">BinaryHeap</span>.</p>
-              <p>Extends the <a href="core/PrioQueue.html">PrioQueue</a> contract with O(log n) <code>decreaseKey</code> and O(1) <code>contains</code>, enabled by an index from each queued node to its current position in the heap array.</p>
+              <p>An immutable indexed priority queue: one entry per node, O(log n) <code>offer</code>, <code>take</code> and <code>decreaseKey</code>, and O(1) <code>contains</code>.</p>
               <p>==One entry per node==</p>
               <p>What counts as the same node is the queue's <a href="core/NodeIdentity.html">NodeIdentity</a>, fixed when it is created: with <a href="core/NodeIdentity$.html#element-188">NodeIdentity.element</a> it is the element itself, and with <a href="core/NodeIdentity$.html#bySecond-f27">NodeIdentity.bySecond</a> a <code>(cost, vertex)</code> element's node is its vertex. The queue never holds two entries for one node. Offering an element whose node is already queued replaces that entry if the new element sorts strictly first — a <code>decreaseKey</code> — and is a no-op otherwise.</p>
               <p>That is what a best-first traversal needs from its frontier. It offers every neighbour it generates, improving or not, and until 1.11.0 this queue keyed its index on the whole element, so <code>(5.0, w)</code> and <code>(3.2, w)</code> were two entries. A weighted traversal therefore queued one entry per ''edge'' rather than per vertex, and spent most of its time taking entries the visited set then discarded (#62).</p>
-              <p>The index is repaired incrementally: a sift touches only one root-to-leaf path, so each operation reports the O(log n) positions it disturbed and only those entries are rewritten. Until 1.9.1 it was rebuilt from the whole array after every operation, and <code>decreaseKey</code> rebuilt the heap itself as well — see the note on <code>decreaseKey</code> for what that cost.</p>
+              <p>==Immutable, with a mutable heap inside==</p>
+              <p>Every operation returns a new queue and leaves this one valid, exactly as before. Underneath, since #67, there is one mutable array and one mutable index, shared by every queue descended from the same <code>empty</code>, and each queue value is a <span data-unresolved-link="">HeapVersion</span> of that shared state. The newest version owns the state; an older one holds the writes that would take it back. So a queue used linearly — each value used once and replaced by its successor, as a traversal uses its frontier — gets the speed of a mutable heap, and an old queue value still works, at the cost of replaying the writes made since. See <span data-unresolved-link="">HeapVersion</span> for the mechanism.</p>
+              <p>Until #67 the heap was a persistent <code>Vector</code> and the index an immutable <code>Map</code>, so each of the O(log n) positions a sift touched cost a path copy in both. After #62 that was still about half of Gryphon's Dijkstra at 64,000 vertices.</p>
+              <p>Safe to share between threads: each operation takes a lock on the shared state, because bringing an older version up to date writes to it.</p>
               <p>Minimum element is dequeued first (or maximum via <a href="core/IndexedPrioQueue$.html#emptyMax-fffff8f9">IndexedPrioQueue.emptyMax</a>).</p>
              </div>
              <h2 class="h200">Type parameters</h2>
@@ -1336,17 +1332,13 @@
              </dl>
              <h2 class="h200">Value parameters</h2>
              <dl class="attributes attributes-small">
-              <dt class="body-small">heap</dt>
-              <dd class="body-medium">
-               <p>the underlying binary heap</p>
-              </dd>
               <dt class="body-small">identity</dt>
               <dd class="body-medium">
                <p>what makes two elements the same node; the <a href="core/VisitedSet.html">VisitedSet</a> of a traversal over this queue must use the same one, which is why <code>Traversal.bestFirstWeighted</code> reads it from here</p>
               </dd>
-              <dt class="body-small">index</dt>
+              <dt class="body-small">version</dt>
               <dd class="body-medium">
-               <p>a map from each queued node's key to its current 0-based position in heap.data</p>
+               <p>this queue's view of the shared heap</p>
               </dd>
              </dl>
              <h2 class="h200">Attributes</h2>
@@ -1359,15 +1351,6 @@
               <dd class="body-medium">
                <div class="mono-small-block supertypes">
                 <div>
-                 trait <span data-unresolved-link="" t="n">Serializable</span>
-                </div>
-                <div>
-                 trait <span data-unresolved-link="" t="n">Product</span>
-                </div>
-                <div>
-                 trait <span data-unresolved-link="" t="n">Equals</span>
-                </div>
-                <div>
                  trait <a href="core/AbstractPrioQueue.html" t="n">AbstractPrioQueue</a>[<span t="t">T</span>]
                 </div>
                 <div>
@@ -1379,7 +1362,7 @@
                 <div>
                  class <span data-unresolved-link="" t="n">Any</span>
                 </div>
-                <span class="show-all-code show-content text-button h100">Show all</span>
+                <span></span>
                </div>
               </dd>
              </dl>
@@ -2098,7 +2081,7 @@
               <p>A traversal asks this question in two places, and they must agree. The <a href="core/VisitedSet.html">VisitedSet</a> asks whether a node has been settled; an <a href="core/IndexedPrioQueue.html">IndexedPrioQueue</a> asks whether a node is already queued, so that a second offer for it can lower its priority rather than add a second entry. Until 1.11.0 the two answered separately: the visited set identified a weighted traversal's <code>(cost, vertex)</code> elements by the vertex, while the queue identified them by the whole pair. So the queue held one entry per ''edge'', most of which the visited set then discarded (<a href="https://github.com/rchillyard/Visitor/issues/62">#62</a>). A single identity, read by both, makes that disagreement impossible.</p>
               <p>==No default for the queue, and why==</p>
               <p>Identity is not inferred from the shape of the type. Until 1.11.0 a <code>VisitedSet[(E, V)]</code> given keyed every tuple on its second component, which was right for <code>(cost, vertex)</code> and wrong for every other pair: a depth-first search over grid cells <code>(x, y)</code> stopped at the first cell, because <code>(1, 0)</code> and <code>(0, 0)</code> share a second component (<a href="https://github.com/rchillyard/Visitor/issues/63">#63</a>).</p>
-              <p>So the choice is made where it is known. <span data-unresolved-link="" title="Problem linking element: Couldn't resolve a member for the given link query">element</span> says that a node is the element itself, and is what <a href="core/VisitedSet.html">VisitedSet</a>'s default given uses. <span data-unresolved-link="" title="Problem linking bySecond: Couldn't resolve a member for the given link query">bySecond</span> says that a <code>(cost, vertex)</code> element's node is its vertex, and is what a weighted traversal declares. <a href="core/IndexedPrioQueue.html">IndexedPrioQueue</a> has no default at all: building one requires a <code>NodeIdentity</code> in scope, so a weighted traversal that forgets to say which identity it means fails to compile rather than silently queueing one entry per edge.</p>
+              <p>So the choice is made where it is known. <a href="core/NodeIdentity$.html#element-188">NodeIdentity.element</a> says that a node is the element itself, and is what <a href="core/VisitedSet.html">VisitedSet</a>'s default given uses. <a href="core/NodeIdentity$.html#bySecond-f27">NodeIdentity.bySecond</a> says that a <code>(cost, vertex)</code> element's node is its vertex, and is what a weighted traversal declares. <a href="core/IndexedPrioQueue.html">IndexedPrioQueue</a> has no default at all: building one requires a <code>NodeIdentity</code> in scope, so a weighted traversal that forgets to say which identity it means fails to compile rather than silently queueing one entry per edge.</p>
               <p>Keys are compared with <code>==</code> and hashed, so a key must have lawful equality. They are typed <code>Any</code> because no caller needs more than that, and because <code>IndexedPrioQueue</code> must keep its single type parameter to remain a <a href="core/Frontier.html">Frontier</a>.</p>
              </div>
              <h2 class="h200">Type parameters</h2>
