@@ -138,6 +138,23 @@ class FrontierSpec extends AnyFlatSpec with Matchers:
     fr.isEmpty(fr.empty[Int]) shouldBe true
     fr.isEmpty(fr.offer(fr.empty[Int])(42)) shouldBe false
 
+  // #40: Frontier[Stack] is the one instance whose offerAll reorders. It reverses its input so
+  // that the first element offered is the first taken, i.e. children come out left to right.
+  // Traversal.dfs keeps its own stack, so the engine's DFS tests never reach this.
+  it should "offerAll so that the first element offered is taken first" in :
+    val fr = summon[Frontier[Stack]]
+    val s1 = fr.offerAll(fr.empty[Int])(List(1, 2, 3))
+    val (a, s2) = fr.take(s1)
+    val (b, s3) = fr.take(s2)
+    val (c, s4) = fr.take(s3)
+    List(a, b, c) shouldBe List(1, 2, 3)
+    fr.isEmpty(s4) shouldBe true
+
+  it should "offerAll on top of what is already stacked" in :
+    val fr = summon[Frontier[Stack]]
+    val s1 = fr.offerAll(fr.offer(fr.empty[Int])(0))(List(1, 2))
+    s1 shouldBe List(1, 2, 0)
+
   "Frontier[PrioQueue] (best-first)" should "dequeue elements in ascending order (min-first)" in :
     val fr = summon[Frontier[PrioQueue]]
     val pq0 = PrioQueue.empty[Int]

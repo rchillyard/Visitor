@@ -118,14 +118,22 @@ object PrioQueue:
 /**
   * An immutable indexed priority queue ADT backed by [[BinaryHeap]].
   *
-  * Extends the [[PrioQueue]] contract with O(log n) `decreaseKey` and O(1)
-  * `contains`, enabled by a `Map[T, Int]` index that tracks each element's
-  * current position in the heap array.
+  * Extends the [[PrioQueue]] contract with O(log n) `decreaseKey` and O(1) `contains`, enabled
+  * by an index from each queued node to its current position in the heap array.
   *
-  * Unlike [[PrioQueue]], duplicates are not permitted: `offer` is a no-op if
-  * the element is already present. Use `decreaseKey` to improve an existing
-  * entry's priority. This one-entry-per-key invariant is what makes the index
-  * meaningful and `decreaseKey` correct.
+  * ==One entry per node==
+  *
+  * What counts as the same node is the queue's [[NodeIdentity]], fixed when it is created: with
+  * [[NodeIdentity.element]] it is the element itself, and with [[NodeIdentity.bySecond]] a
+  * `(cost, vertex)` element's node is its vertex. The queue never holds two entries for one node.
+  * Offering an element whose node is already queued replaces that entry if the new element sorts
+  * strictly first — a `decreaseKey` — and is a no-op otherwise.
+  *
+  * That is what a best-first traversal needs from its frontier. It offers every neighbour it
+  * generates, improving or not, and until 1.11.0 this queue keyed its index on the whole element,
+  * so `(5.0, w)` and `(3.2, w)` were two entries. A weighted traversal therefore queued one entry
+  * per ''edge'' rather than per vertex, and spent most of its time taking entries the visited set
+  * then discarded (#62).
   *
   * The index is repaired incrementally: a sift touches only one root-to-leaf path, so each
   * operation reports the O(log n) positions it disturbed and only those entries are rewritten.
@@ -134,13 +142,17 @@ object PrioQueue:
   *
   * Minimum element is dequeued first (or maximum via [[IndexedPrioQueue.emptyMax]]).
   *
-  * @param heap  the underlying binary heap
-  * @param index a map from element to its current 0-based position in heap.data
+  * @param heap     the underlying binary heap
+  * @param index    a map from each queued node's key to its current 0-based position in heap.data
+  * @param identity what makes two elements the same node; the [[VisitedSet]] of a traversal over
+  *                 this queue must use the same one, which is why `Traversal.bestFirstWeighted`
+  *                 reads it from here
   * @tparam T the element type
   */
 case class IndexedPrioQueue[T] private(
                                         private[core] val heap: BinaryHeap[T],
-                                        private val index: Map[T, Int]
+                                        private val index: Map[Any, Int],
+                                        private[core] val identity: NodeIdentity[T]
                                       ) extends AbstractPrioQueue[T]:
 
   def isEmpty: Boolean = heap.isEmpty
@@ -150,29 +162,39 @@ case class IndexedPrioQueue[T] private(
   def head: T = heap.head
 
   /**
-    * Add an element. No-op if the element is already present — use `decreaseKey`
-    * to improve its priority. O(log n).
+    * Add an element, keeping one entry per node. O(log n).
+    *
+    * If `t`'s node is not queued, `t` is inserted. If it is, and `t` sorts strictly before the
+    * queued entry, `t` replaces it, exactly as `decreaseKey` would; otherwise this is a no-op.
     */
   def offer(t: T): IndexedPrioQueue[T] =
-    if index.contains(t) then this
-    else
-      val (h, moved) = heap.insertTracked(t)
-      IndexedPrioQueue(h, IndexedPrioQueue.reindex(index, h, moved))
+    index.get(identity.key(t)) match
+      case None =>
+        val (h, moved) = heap.insertTracked(t)
+        copy(heap = h, index = reindex(index, h, moved))
+      case Some(i) =>
+        lower(i, t, index)
 
   /**
     * Remove and return the head element. O(log n).
     */
   def take: (T, IndexedPrioQueue[T]) =
     val (min, h, moved) = heap.removeMinTracked
-    (min, IndexedPrioQueue(h, IndexedPrioQueue.reindex(index - min, h, moved)))
+    (min, copy(heap = h, index = reindex(index - identity.key(min), h, moved)))
 
   /**
     * Replace `oldT` with `newT` if `newT` has strictly lower priority.
-    * If `oldT` is not present, this is a no-op. O(log n).
+    * If `oldT`'s node is not queued, this is a no-op. O(log n).
+    *
+    * `oldT` is found by its node, so with [[NodeIdentity.bySecond]] any element for the same vertex
+    * will do. `newT` may be a different node — with [[NodeIdentity.element]] it necessarily is —
+    * but not one that is already queued elsewhere, since the queue would then hold two entries
+    * for it; that raises `IllegalArgumentException`. For a traversal, prefer `offer`, which lowers
+    * an entry without needing to know what it currently holds.
     *
     * `newT` is written over `oldT` in place and sifted up. Lowering a key can only move an
     * element towards the root, so sifting up alone restores the invariant — which is why the
-    * `lteq` guard above is a precondition rather than merely an optimisation: without it this
+    * `lteq` guard in `lower` is a precondition rather than merely an optimisation: without it this
     * would need a sift down too, and `replaceTracked` does not do one.
     *
     * ==This was O(n log n) until 1.9.1==
@@ -191,21 +213,37 @@ case class IndexedPrioQueue[T] private(
     * rchillyard/Gryphon#164 for the measurements that prompted it.
     */
   def decreaseKey(oldT: T, newT: T): IndexedPrioQueue[T] =
-    index.get(oldT) match
+    val oldKey = identity.key(oldT)
+    index.get(oldKey) match
       case None =>
         this
+      case Some(i) if heap.ord.lteq(heap.data(i), newT) =>
+        // Not an improvement: a no-op, whatever newT is -- checked first, so that a harmless
+        // call is never refused.
+        this
       case Some(i) =>
-        if heap.ord.lteq(heap.data(i), newT) then this
-        else
-          val (h, moved) = heap.replaceTracked(i, newT)
-          IndexedPrioQueue(h, IndexedPrioQueue.reindex(index - oldT, h, moved))
+        val newKey = identity.key(newT)
+        require(newKey == oldKey || !index.contains(newKey), s"decreaseKey: $newT is already queued as a separate entry")
+        lower(i, newT, index - oldKey)
 
   /**
-    * Returns true if `t` is currently in the queue. O(1).
+    * Returns true if `t`'s node is currently queued. O(1).
     */
-  def contains(t: T): Boolean = index.contains(t)
+  def contains(t: T): Boolean = index.contains(identity.key(t))
 
-object IndexedPrioQueue:
+  /**
+    * Write `t` over the entry at `i` and sift it up, if it sorts strictly first; otherwise leave
+    * the queue as it is. The one place an entry is lowered, shared by `offer` and `decreaseKey`.
+    *
+    * @param i     the position of the entry being lowered
+    * @param t     its replacement
+    * @param index the index to repair, from which the caller has removed the old key if it differs
+    */
+  private def lower(i: Int, t: T, index: Map[Any, Int]): IndexedPrioQueue[T] =
+    if heap.ord.lteq(heap.data(i), t) then this
+    else
+      val (h, moved) = heap.replaceTracked(i, t)
+      copy(heap = h, index = reindex(index, h, moved))
 
   /**
     * Repair the index for exactly the positions a sift disturbed. O(k) in the number of moves,
@@ -214,16 +252,24 @@ object IndexedPrioQueue:
     * Positions beyond the end of the heap are skipped: `removeMinTracked` reports position 0 even
     * when the heap has just shrunk to nothing, and a caller must not be made to care.
     */
-  private def reindex[T](index: Map[T, Int], h: BinaryHeap[T], moved: List[Int]): Map[T, Int] =
-    moved.foldLeft(index)((m, j) => if j < h.data.size then m + (h.data(j) -> j) else m)
+  private def reindex(index: Map[Any, Int], h: BinaryHeap[T], moved: List[Int]): Map[Any, Int] =
+    moved.foldLeft(index)((m, j) => if j < h.data.size then m + (identity.key(h.data(j)) -> j) else m)
 
-  /** Min-priority indexed queue — smallest element dequeued first. */
-  def empty[T: Ordering]: IndexedPrioQueue[T] =
-    IndexedPrioQueue(BinaryHeap.empty[T], Map.empty)
+object IndexedPrioQueue:
 
-  /** Max-priority indexed queue — largest element dequeued first. */
-  def emptyMax[T: Ordering]: IndexedPrioQueue[T] =
-    IndexedPrioQueue(BinaryHeap.empty[T](using Ordering[T].reverse), Map.empty)
+  /**
+    * Min-priority indexed queue — smallest element dequeued first.
+    *
+    * There is deliberately no default `NodeIdentity`: say which one you mean, as
+    * `given NodeIdentity[W] = NodeIdentity.bySecond` for a weighted traversal or
+    * `NodeIdentity.element` otherwise. See [[NodeIdentity]] for why.
+    */
+  def empty[T: Ordering](using identity: NodeIdentity[T]): IndexedPrioQueue[T] =
+    IndexedPrioQueue(BinaryHeap.empty[T], Map.empty, identity)
+
+  /** Max-priority indexed queue — largest element dequeued first. See `empty` on identity. */
+  def emptyMax[T: Ordering](using identity: NodeIdentity[T]): IndexedPrioQueue[T] =
+    IndexedPrioQueue(BinaryHeap.empty[T](using Ordering[T].reverse), Map.empty, identity)
 
 // ============================================================
 // BinaryHeap — the pure data structure both queues delegate to

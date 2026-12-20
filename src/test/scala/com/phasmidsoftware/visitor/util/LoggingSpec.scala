@@ -36,4 +36,18 @@ class LoggingSpec extends AnyFlatSpec {
     ("Hello" !! numbers) shouldBe numbers
     sb.toString shouldBe "Hello: List(1, 2, 3)\n"
   }
+
+  // #40: the half of the contract that matters is that nothing is logged when logging is off.
+  it should "not call the log function when logging is disabled" in {
+    val sb = new StringBuilder()
+    setLogFunction(s => sb.append(s).append("\n"): Unit)
+    setLogging(false)
+
+    ("Hello" !! 1) shouldBe 1
+    ("Hello" !! Some(1)) shouldBe Some(1)
+    ("Hello" !! Seq(1, 2, 3)) shouldBe Seq(1, 2, 3)
+    ("Hello" !! "world") shouldBe "world"
+    isLogging shouldBe false
+    sb.toString shouldBe ""
+  }
 }

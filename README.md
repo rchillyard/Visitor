@@ -85,16 +85,31 @@ trait VisitedSet[V]:
 ```
 
 Immutable and purely functional.
-A default `given` instance backed by an immutable `Set` is provided automatically.
+A default `given` instance backed by an immutable `Set` is provided automatically. It treats a
+node as the element itself — for a tuple too, so a traversal over `(x, y)` grid cells sees every
+cell ([#63](https://github.com/rchillyard/Visitor/issues/63)).
 
-For weighted traversals where the frontier holds `(cost, vertex)` tuples, a
-`TupleVisitedSet[E, V]` is also provided. It tracks visited-ness on the vertex
-component `V` alone — stale `(higherCost, v)` frontier entries are correctly
-recognised as already visited:
+### `NodeIdentity[W]`
+
+Answers: *are these two frontier elements the same node?*
 
 ```scala
-given [E, V]: VisitedSet[(E, V)] = TupleVisitedSet(Set.empty[V])
+trait NodeIdentity[W]:
+  def key(w: W): Any
+
+NodeIdentity.element[W]      // a node is the element itself
+NodeIdentity.bySecond[E, V]  // a (cost, vertex) element's node is its vertex
 ```
+
+A traversal asks this in two places, which must agree: the visited set asks whether a node has
+been settled, and an `IndexedPrioQueue` asks whether it is already queued. Both read the same
+identity. `VisitedSet.keyed(identity)` builds a visited set from one, and
+`bestFirstWeighted` builds its visited set from its queue's, so the two cannot disagree.
+
+Identity is chosen, not inferred from the shape of the type, and `IndexedPrioQueue` has no
+default: say which one you mean. Until 1.11.0 the queue keyed `(cost, vertex)` on the whole pair
+while the visited set keyed it on the vertex, so a weighted traversal's frontier held one entry
+per *edge* ([#62](https://github.com/rchillyard/Visitor/issues/62)).
 
 ### `Frontier[F[_]]`
 
@@ -116,7 +131,7 @@ Four `given` instances are provided:
 | `Frontier[Queue]` | FIFO queue | Breadth-first (BFS) |
 | `Frontier[Stack]` | LIFO stack (as `List`) | Depth-first (DFS) |
 | `Frontier[PrioQueue]` | Indexed binary min-heap | Best-first (duplicates permitted) |
-| `Frontier[IndexedPrioQueue]` | Indexed binary min-heap | Best-first with `decreaseKey` (no duplicates) |
+| `Frontier[IndexedPrioQueue]` | Indexed binary min-heap | Best-first, one entry per node; an improved offer lowers the entry |
 
 ### `CostUpdate[W, F[_]]`
 
@@ -128,9 +143,10 @@ trait CostUpdate[W, F[_]]:
 ```
 
 A default no-op `given` is provided, resolved automatically for DFS and BFS.
-For Dijkstra and Prim, the consuming library provides a `given CostUpdate[W, IndexedPrioQueue]`
-that calls `decreaseKey` whenever a cheaper path to a frontier vertex is found.
-This keeps all domain knowledge out of `Traversal` itself.
+A weighted traversal does not need one to lower priorities: since 1.11.0 an `IndexedPrioQueue`
+lowers a queued node's entry itself when a cheaper element for it is offered. What remains for
+`CostUpdate` is bookkeeping — Gryphon uses it to record each vertex's cheapest predecessor edge —
+which keeps that domain knowledge out of `Traversal` itself.
 
 ### `Visitor[V, E, J]`
 
@@ -175,11 +191,11 @@ Visitor provides a three-type priority queue hierarchy:
 
 - **`BinaryHeap[T]`** — pure data structure; array-based min-heap; `insert` and `removeMin` only; duplicates permitted.
 - **`PrioQueue[T]`** — ADT backed by `BinaryHeap`; captures `Ordering[T]` at construction; duplicates permitted; no index.
-- **`IndexedPrioQueue[T]`** — extends `PrioQueue` with a `Map[T, Int]` position index; enforces one-entry-per-key; adds `decreaseKey` and `contains`.
+- **`IndexedPrioQueue[T]`** — extends `PrioQueue` with a position index keyed by node, as its `NodeIdentity` defines one; holds one entry per node, and an `offer` for a queued node lowers its entry if the new element sorts first; adds `decreaseKey` and `contains`.
 
 `Ordering[T]` is captured at construction time in both `PrioQueue` and `IndexedPrioQueue`, so `Frontier[PrioQueue]` and `Frontier[IndexedPrioQueue]` remain fully polymorphic — no `Ordering` context is needed at `offer`/`take` call sites.
 
-Use `PrioQueue` for general best-first traversal. Use `IndexedPrioQueue` when you need `decreaseKey` — i.e. for Dijkstra and Prim via `bestFirstWeighted`.
+Use `PrioQueue` for general best-first traversal. Use `IndexedPrioQueue`, with a `NodeIdentity`, when the frontier must hold one entry per node — i.e. for Dijkstra, Prim and A* via `bestFirstWeighted`.
 
 ## Traversal Engine
 
@@ -216,8 +232,8 @@ object Traversal:
       (using Neighbours[V, V], VisitedSet[V]): Visitor[V, E, J]
 
   def bestFirstWeighted[W: Ordering, E, J](start: W, visitor: Visitor[W, E, J], goal: W => Boolean = _ => false)
-      (using Neighbours[W, W], VisitedSet[W],
-             CostUpdate[W, IndexedPrioQueue], IndexedPrioQueue[W]): Visitor[W, E, J]
+      (using Neighbours[W, W],
+             CostUpdate[W, IndexedPrioQueue], IndexedPrioQueue[W]): Visitor[W, E, J]   // visited set from the queue's identity
 
   def traverseTree[H, V, E, J](start: H, visitor: Visitor[V, E, J],
                                 order: DfsOrder = DfsOrder.Pre, goal: V => Boolean = _ => false)
@@ -249,7 +265,9 @@ by the instance saying which side it is on; a third child cannot be presented at
 
 `bestFirstWeighted` is the entry point for Dijkstra- and Prim-style traversals.
 The frontier element type `W` is typically `(E, V)` where `E` is the cost type.
-The caller supplies a `given CostUpdate[W, IndexedPrioQueue]` and `given IndexedPrioQueue[W]`.
+The caller supplies a `given IndexedPrioQueue[W]`, built with the `NodeIdentity` that says what a
+node is, and optionally a `given CostUpdate[W, IndexedPrioQueue]`. There is no `VisitedSet`
+parameter: the visited set is built from the queue's identity.
 
 ## Journals
 
@@ -370,8 +388,9 @@ pathTo(4)  // List(1, 2, 4)
 ## Weighted Traversal Example
 
 For Dijkstra-style traversal, the frontier holds `(cost, vertex)` tuples.
-The consuming library provides `Neighbours[(E,V),(E,V)]` for cost accumulation
-and `CostUpdate[(E,V), IndexedPrioQueue]` for `decreaseKey`:
+The consuming library provides `Neighbours[(E,V),(E,V)]` for cost accumulation and says that a
+node is the vertex. The queue keeps one entry per vertex, lowering it when a cheaper path is
+offered, so no `decreaseKey` call is needed:
 
 ```scala
 given Ordering[(Double, Int)] = Ordering.by(_._1)
@@ -383,12 +402,11 @@ given Neighbours[(Double, Int), (Double, Int)] with
     // expand v's adjacencies, accumulating cost
     adjacency(v).iterator.map(e => (accCost + e.weight, e.to))
 
-given CostUpdate[(Double, Int), IndexedPrioQueue] with
-  def update(frontier: IndexedPrioQueue[(Double, Int)], ev: (Double, Int)): IndexedPrioQueue[(Double, Int)] =
-    // call decreaseKey for any frontier entry whose cost has improved
-    ...
+given NodeIdentity[(Double, Int)] = NodeIdentity.bySecond   // a node is the vertex, not the pair
 
 given IndexedPrioQueue[(Double, Int)] = IndexedPrioQueue.empty[(Double, Int)]
+
+// Optional: a CostUpdate for bookkeeping, e.g. recording each vertex's cheapest predecessor.
 
 val visitor = JournaledVisitor.withQueueJournal[(Double, Int), MyEdge]
 val result  = Traversal.bestFirstWeighted((0.0, startVertex), visitor)
@@ -554,6 +572,37 @@ The traversal loop threads all state explicitly — there are no `var`s anywhere
 | 1.8.0   | **`Visitor[V, E, J]` is now generic in its journal's element type `E`**, and `visit` no longer takes a `using Evaluable` — a `JournaledVisitor` binds one when it is built. **New `SimpleVisitor`** records bare nodes into an `Appendable[V]`, needing no `Evaluable` and allocating no pair per visit, and **`Visits.bfs`/`dfs`/`tree`** return a `List[V]` directly. New `Mapped[V, R]` alias for `(V, Option[R])`. **`Appendable[X]` is now F-bounded as `Appendable[X, A <: Appendable[X, A]]`**, with `append(x: X): A`, removing four unchecked casts. **`EvaluableFrom` and `ParentedVisitor`** give an evaluator the node a node was reached from ([#20](https://github.com/rchillyard/Visitor/issues/20)); **`Traversal.dfsTracking`** returns the `VisitedSet` it built, and **`VisitedSet.from`/`empty`** construct one directly ([#22](https://github.com/rchillyard/Visitor/issues/22)) — all additive. **Java API** (`com.phasmidsoftware.visitor.java`): `Traversals.bfs`/`dfs`/`traverseTree` with `NeighbourFunction`, `Evaluator`, `Order` and `TraversalResult`; Javadoc published beside the Scaladoc. **Removed `core.Zero` and `core.Monoid`** and their `given` instances — see the migration note below. `versionScheme` is now `pvp`; MiMa checks each release; `logback-classic` moved to `Test` scope, so it is no longer forced onto consumers |
 | 1.9.0   | Added **in-order traversal** for binary trees: `Traversal.inOrder`, `Traversal.inOrderTracking` and `Visits.inOrder`, together with the **`BinaryNeighbours[V]`** typeclass they require ([#48](https://github.com/rchillyard/Visitor/issues/48)). `BinaryNeighbours` extends `GraphNeighbours` with `left` and `right` and supplies `neighbours` from them, so one instance drives every traversal. In-order is a separate entry point rather than a third `DfsOrder` case because it needs to know which side each child is on, which a `Neighbours` cannot say — see the note in the Traversal section. **`Traverse` is renamed to `Visits`** — the one breaking change in this release, and the reason it is 1.9.0 rather than 1.8.1. The division between the engine and the facade is sound, but `Traversal`, `Traverse` and `Traversed` were distinguishable only by inflection, and the inflection did not map to the roles; `Visits` is named for what it returns. `Traverse` was introduced in 1.8.0, so it carried the least history of the three. **`Traversed` moves to its own file**, which is also how a long-orphaned scaladoc block on `object Traversal` came to light: it sat immediately before `Traversed`'s own comment and so had never been rendered. **`Behaviours.scala` is split into one file per typeclass family** — `Evaluable`, `Neighbours`, `VisitedSet`, `Frontier` and `CostUpdate` — which is source-compatible, nothing having left the package, but binary-breaking, because Scala 3 compiles a file's top-level definitions into a synthetic class named after the file. **The `misc` package is eliminated** ([#31](https://github.com/rchillyard/Visitor/issues/31)): its duplicate `IterableJournal`, `ListJournal` and `QueueJournal` are dropped in favour of `core`'s, and `AppendableWriter`, `NonAppendable`, `FunctionMappedJournal`, `AbstractMapJournal`, `MapJournal` and `FunctionMapJournal` move into `core` — see *Migrating to 1.9.0* below. Everything else in this release is additive |
 | 1.10.0  | **`cameFrom` now records the vertex a node was *explored* from, not merely the first to *reach* it — for depth-first search.** A node can be reached from several places before it is visited, so a came-from map has to choose between them, and **the two traversals want opposite answers**. Breadth-first wants the first, which lies on a shortest path. Depth-first wants the last, which is the vertex it actually expands from, because that is the frame nearest the top of the stack. Through 1.9.x the journal always kept the first, so it was right for BFS and wrong for DFS — and nothing failed, because every answer was a valid came-from map, just not the DFS tree. The symptom: on a transitive tournament (vertices 0..5, an edge `i -> j` for every `i < j`) a DFS walks the path `0,1,2,3,4,5` and then reported `{1->0, 2->0, 3->0, 4->0, 5->0}` — a star, because every vertex really was first seen from the source. The traversal had the right answer and the journal discarded it. It now reports `{1->0, 2->1, 3->2, 4->3, 5->4}`, the path it walked. `CameFromJournal` gains a `keepFirst` field, with `CameFromJournal.discovery` and `.exploration` naming the two policies; `withQueueJournalAndCameFrom` takes the first and `withListJournalAndCameFrom` the second. **Breaking twice over**: adding a field to a case class changes its constructor, `copy` and `apply`, so a dependent needs recompiling; and more importantly `withListJournalAndCameFrom` returns a **different map** for the same traversal of the same graph. BFS is unchanged. Raised from Gryphon ([#55](https://github.com/rchillyard/Visitor/issues/55), [rchillyard/Gryphon#144](https://github.com/rchillyard/Gryphon/issues/144)). **`IndexedPrioQueue` is two orders faster** ([#32](https://github.com/rchillyard/Visitor/issues/32)). `decreaseKey` advertised O(log n) in its class scaladoc and delivered O(n log n): it removed the element by patching the array, rebuilt the *entire heap* by folding `insert` over every remaining element, inserted the new one, and then rebuilt the index from the finished array. `offer` and `take` each paid an O(n) index rebuild besides. Nothing failed, because every answer was correct, and it had been judged acceptable on the grounds that the rebuild is dominated by the O(E log V) traversal — true at the sizes anything had been run on, where the largest graph in the consuming library had 80 vertices. Measured at 1000: thirty thousand `decreaseKey` calls took 1,139 ms with 250 elements queued and 4,445 ms with 1,000, so **four times the queue cost very nearly four times the time** — linear where it should be logarithmic. A sift touches only one root-to-leaf path, so each operation now reports the O(log n) positions it disturbed and the index is repaired incrementally rather than rebuilt; `decreaseKey` writes the new element in place and sifts up, which suffices because lowering a key can only move an element towards the root. The same thirty thousand calls now take **41 ms**, and Gryphon's Prim on a 30,000-edge graph drops from 138,858 ms to 2,804 ms. This half is binary compatible — `BinaryHeap` is `private[core]` and the public queue signatures are unchanged — and would have shipped as 1.9.1 had the came-from change not moved the version first. It is **not** the whole story downstream: dense Dijkstra improved only 1.25×, so a second cost remains there, tracked as [rchillyard/Gryphon#164](https://github.com/rchillyard/Gryphon/issues/164) |
+| 1.11.0  | **A weighted traversal's frontier holds one entry per vertex, not one per edge** ([#62](https://github.com/rchillyard/Visitor/issues/62)). `bestFirstWeighted` offers every neighbour it generates, improving or not, and `IndexedPrioQueue` keyed its index on the whole element, so `(5.0, w)` and `(3.2, w)` were two entries. The visited set, meanwhile, keyed the same elements on the vertex. So the queue grew towards one entry per edge, and most of a traversal's time went to taking entries the visited set then threw away: profiled in Gryphon's Dijkstra at 64,000 vertices and mean out-degree 16, 72% of the run was `IndexedPrioQueue.take`. It also broke the queue's own rule, since Gryphon's `CostUpdate` then called `decreaseKey` onto an element `offerAll` had already inserted, leaving two identical entries. On a 40-vertex complete digraph the frontier now peaks at 39 entries; with the old mismatch it peaked at 711. **The fix is a new typeclass, `NodeIdentity[W]`, read by both sides.** `IndexedPrioQueue` takes one at construction and keeps one entry per node: offering an element for a queued node lowers its entry if the new element sorts strictly first, and is a no-op otherwise. `bestFirstWeighted` builds its visited set from the queue's identity, so the two cannot disagree. **Identity is chosen, not inferred**, which also fixes [#63](https://github.com/rchillyard/Visitor/issues/63): the given `VisitedSet[(E, V)]` that keyed weighted traversals on the vertex was selected by the shape of the type, so it keyed *every* tuple on its second component, and a `dfs` or `bfs` over `(x, y)` grid cells visited only its start. The default visited set now treats the whole tuple as the node, and a weighted traversal says `NodeIdentity.bySecond` where it creates its queue. `IndexedPrioQueue.empty` deliberately has no default identity, so forgetting is a compile error rather than a silently wrong traversal. **Breaking**: `empty` and `emptyMax` take a `NodeIdentity`; `bestFirstWeighted` loses its `VisitedSet` parameter; the tuple given is gone; and `decreaseKey` refuses to rename an entry to a node already queued elsewhere. See *Migrating to 1.11.0* below |
+
+## Migrating to 1.11.0
+
+**Building an `IndexedPrioQueue` needs a `NodeIdentity` in scope.** The compiler says so, naming
+the missing given. For a weighted traversal over `(cost, vertex)` elements:
+
+```scala
+given NodeIdentity[(Double, Int)] = NodeIdentity.bySecond
+given IndexedPrioQueue[(Double, Int)] = IndexedPrioQueue.empty[(Double, Int)]
+```
+
+For a queue whose elements are themselves the nodes, `NodeIdentity.element` reproduces the old
+behaviour exactly.
+
+**`bestFirstWeighted` no longer takes a `VisitedSet`.** If you supplied one, remove it: the visited
+set now comes from the queue's identity.
+
+**A `CostUpdate` that calls `decreaseKey` can stop.** Offering a cheaper element for a queued node
+now lowers it, and the traversal offers every neighbour already. Calling `decreaseKey` as well is
+harmless when the entry has already been lowered (it is then not an improvement, so a no-op), but
+it is redundant. Keep the `CostUpdate` for any bookkeeping it does, such as predecessor edges.
+
+**Traversals over tuple-valued nodes now visit every node.** If you relied on the old given that
+keyed every `(A, B)` on `B` for something other than a weighted traversal, use
+`VisitedSet.keyed(NodeIdentity.bySecond)` explicitly — though it is more likely that you were
+getting truncated traversals and did not know.
+
+**`decreaseKey(oldT, newT)` finds `oldT` by node**, and refuses, with `IllegalArgumentException`, a
+`newT` whose node is already queued as a separate entry, which used to corrupt the queue silently.
+A `newT` that is not an improvement is still a no-op, whatever its node.
 
 ## Migrating to 1.10.0
 

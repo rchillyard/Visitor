@@ -52,6 +52,9 @@ import org.scalatest.matchers.should.Matchers
   */
 class IndexedPrioQueueComplexitySpec extends AnyFlatSpec with Matchers:
 
+  // Stated, not defaulted: IndexedPrioQueue deliberately has no default identity (#62).
+  private given NodeIdentity[Int] = NodeIdentity.element
+
   /** An Ordering that counts how often it is consulted. */
   private class Counting[T](underlying: Ordering[T]) extends Ordering[T]:
     var count: Int = 0

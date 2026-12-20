@@ -525,10 +525,20 @@ object Traversal:
     * type and `V` is the vertex type. The caller supplies:
     *   - `start`: the seed element, e.g. `(zero, startVertex)`
     *   - a `given IndexedPrioQueue[W] = IndexedPrioQueue.empty[W]` (always empty;
-    *     `traverse` seeds the frontier from `start`'s neighbours)
-    *   - a `given CostUpdate[W, IndexedPrioQueue]` that calls `decreaseKey` after
-    *     each settle
+    *     `traverse` seeds the frontier from `start`'s neighbours), built with the
+    *     [[NodeIdentity]] that says what a node is — `NodeIdentity.bySecond` for
+    *     `(cost, vertex)` elements
+    *   - optionally a `given CostUpdate[W, IndexedPrioQueue]`, for bookkeeping after
+    *     each settle; the queue lowers improved entries itself as they are offered
     *   - `Neighbours[W, W]` expanding `(cost, vertex)` to `(newCost, neighbour)` pairs
+    *
+    * ==The visited set comes from the queue==
+    *
+    * There is no `VisitedSet` parameter: the visited set is built from `initial`'s own
+    * identity, so the frontier and the visited set cannot disagree about what a node is.
+    * Until 1.11.0 they were supplied separately and did disagree, the queue keying
+    * `(cost, vertex)` on the whole pair and the visited set on the vertex, so the frontier
+    * held one entry per edge (#62).
     *
     * NOTE: `discover` is not called in `bestFirstWeighted` — the came-from
     * relationship for weighted traversals is already tracked via the `pred` map
@@ -544,9 +554,11 @@ object Traversal:
                                                                           goal: W => Boolean = (_: W) => false
                                                                         )(using
                                                                           nbrs: GraphNeighbours[W],
-                                                                          vs: VisitedSet[W],
                                                                           cu: CostUpdate[W, IndexedPrioQueue],
                                                                           initial: IndexedPrioQueue[W],
                                                                           tracer: Tracer[W] = Tracer.silent
   ): Visitor[W, E, J] =
-    traverse[W, E, J, IndexedPrioQueue](start, visitor, goal)
+    // Passed explicitly, not as a local given, so that nothing about given priority can put the
+    // package's default (element-keyed) visited set in its place.
+    traverse[W, E, J, IndexedPrioQueue](start, visitor, goal)(using
+      nbrs, VisitedSet.keyed(initial.identity), summon[Frontier[IndexedPrioQueue]], cu, initial, tracer)
