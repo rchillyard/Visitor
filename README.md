@@ -586,6 +586,11 @@ source, incompatible for any other use.
 no longer free, though: it costs time proportional to the writes made since. A traversal never
 does this; code that keeps many snapshots of one queue and alternates between them would.
 
+**Equality is by reference.** As a case class, a queue compared its heap array and index, which
+was never equality of contents: the same elements offered in a different order made unequal
+queues. Code that compared queues with `==`, or used them as keys, should compare what it means
+instead, such as the drained elements.
+
 **Versions of one queue can be used from several threads**, but they take turns: they share one
 mutable store, and each operation holds its lock.
 
