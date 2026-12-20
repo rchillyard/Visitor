@@ -20,8 +20,8 @@ package com.phasmidsoftware.visitor.core
   * because `(1, 0)` and `(0, 0)` share a second component
   * ([[https://github.com/rchillyard/Visitor/issues/63 #63]]).
   *
-  * So the choice is made where it is known. [[element]] says that a node is the element itself,
-  * and is what [[VisitedSet]]'s default given uses. [[bySecond]] says that a `(cost, vertex)`
+  * So the choice is made where it is known. [[NodeIdentity.element]] says that a node is the element itself,
+  * and is what [[VisitedSet]]'s default given uses. [[NodeIdentity.bySecond]] says that a `(cost, vertex)`
   * element's node is its vertex, and is what a weighted traversal declares. [[IndexedPrioQueue]]
   * has no default at all: building one requires a `NodeIdentity` in scope, so a weighted
   * traversal that forgets to say which identity it means fails to compile rather than silently

@@ -2,7 +2,7 @@
 
 organization := "com.phasmidsoftware"
 
-version := "1.11.0"
+version := "1.11.1"
 
 val scalaVersionNumber  = "3.9.0" // the current LTS
 val scalaTestVersion    = "3.2.20"
@@ -21,7 +21,7 @@ ThisBuild / scalaVersion := scalaVersionNumber
 // The version scheme is PVP (see publish.sbt): a patch release must pass; a minor release may break compatibility,
 // on purpose and with a release note, by listing the breaks in the filters file (or, after the release, by moving
 // previousRelease on). Note moduleName, not name — it is the published artifactId, not the display name.
-val previousRelease = "1.10.0"
+val previousRelease = "1.11.0"
 mimaPreviousArtifacts := Set(organization.value %% moduleName.value % previousRelease)
 
 // Deliberate breaks are listed in src/main/mima-filters/<previousRelease>.backwards.excludes,
@@ -34,6 +34,9 @@ mimaPreviousArtifacts := Set(organization.value %% moduleName.value % previousRe
 // when the file applies. So when previousRelease moves on, DELETE the older files, having first
 // checked that mimaReportBinaryIssues is still clean without them.
 // See https://github.com/rchillyard/Visitor/issues/50
+//
+// At present there are none, so the directory itself is absent (git does not track an empty
+// directory). The next deliberate break must recreate src/main/mima-filters/.
 
 // ============================================================================
 // COMPILER OPTIONS
