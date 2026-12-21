@@ -84,10 +84,17 @@ trait VisitedSet[V]:
   def markVisited(v: V): VisitedSet[V]
 ```
 
-Immutable and purely functional.
-A default `given` instance backed by an immutable `Set` is provided automatically. It treats a
+Immutable in its API. A default `given` instance is provided automatically. It treats a
 node as the element itself — for a tuple too, so a traversal over `(x, y)` grid cells sees every
 cell ([#63](https://github.com/rchillyard/Visitor/issues/63)).
+
+Underneath, every version descended from one empty set shares a mutable map from node to the
+*generation* in which it was visited, and a version is just its generation
+([#71](https://github.com/rchillyard/Visitor/issues/71)). So `isVisited` is one hash probe on any
+version, old or new, and `markVisited` copies nothing. Marking from an older version, which no
+traversal does, still works: it copies the stamps that version can see. Two sets are equal when
+they hold the same nodes. In Gryphon's Dijkstra at 64,000 vertices and degree 16, the visited set's
+share of the profile halves, from 14% to 7%.
 
 ### `NodeIdentity[W]`
 
