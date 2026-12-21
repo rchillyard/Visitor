@@ -64,3 +64,49 @@ object NodeIdentity:
     * @return the identity whose key is the second component
     */
   def bySecond[E, V]: NodeIdentity[(E, V)] = (w: (E, V)) => w._2
+
+  /**
+    * A node is the element itself, and the element is already its number. Like [[element]], but
+    * an [[IndexedPrioQueue]] and a [[VisitedSet]] keyed on it keep arrays instead of hash maps.
+    *
+    * @return the dense identity whose number is the element
+    */
+  def dense: DenseNodeIdentity[Int] = (w: Int) => w
+
+  /**
+    * A `(cost, vertex)` element's node is its vertex, and the vertex is already its number. Like
+    * [[bySecond]], for vertices numbered `0 … n-1`; see [[DenseNodeIdentity]].
+    *
+    * @tparam E the cost type
+    * @return the dense identity whose number is the second component
+    */
+  def bySecondDense[E]: DenseNodeIdentity[(E, Int)] = (w: (E, Int)) => w._2
+
+/**
+  * A [[NodeIdentity]] whose nodes are numbered: each node has a small non-negative `Int`, the same
+  * for every element that stands for it.
+  *
+  * An [[IndexedPrioQueue]] built with one keeps its position index in an `Array[Int]`, and
+  * [[VisitedSet.keyed]] given one returns a set backed by an array, so each lookup is one array
+  * read instead of a hash and a probe (#72). Nothing else changes: declaring the identity is the
+  * whole of the choice.
+  *
+  * The arrays grow on demand to the largest number seen, so no count is needed up front. But the
+  * numbers should be dense — `0 … n-1`, or close to it — because memory is proportional to the
+  * largest number, not to how many nodes there are. This is not checked. A negative number fails
+  * with an `ArrayIndexOutOfBoundsException`.
+  *
+  * @tparam W the frontier element type
+  */
+trait DenseNodeIdentity[W] extends NodeIdentity[W]:
+
+  /**
+    * The number of `w`'s node.
+    *
+    * @param w a frontier element
+    * @return a small non-negative number: equal for two elements exactly when they are the same node
+    */
+  def number(w: W): Int
+
+  /** The number, as the key: so a dense identity still works wherever a plain one is expected. */
+  final def key(w: W): Any = number(w)
