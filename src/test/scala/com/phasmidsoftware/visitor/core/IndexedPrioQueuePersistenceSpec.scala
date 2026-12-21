@@ -94,26 +94,34 @@ class IndexedPrioQueuePersistenceSpec extends AnyFlatSpec with Matchers:
   behavior of "every version, against a reference model"
 
   it should "agree with an immutable model over random operations on random versions" in:
-    // A pool of (queue, model) pairs. Each step picks a version from anywhere in the pool --
-    // often the newest, sometimes one far back -- applies a random operation, and adds the result
-    // to the pool. The model is the queue's specification as a plain immutable map from vertex
-    // to its queued cost, so it is persistent by construction.
-    given Ordering[(Int, String)] = Ordering.Tuple2[Int, String]
-    given NodeIdentity[(Int, String)] = NodeIdentity.bySecond
-    type Model = Map[String, Int]
+    checkAgainstModel(Vector.tabulate(40)(i => s"v$i"), NodeIdentity.bySecond)
 
-    def modelTake(m: Model): ((Int, String), Model) =
+  it should "agree with the model too when the identity is dense, so the index is an array (#72)" in:
+    // Numbers up to 99 against an initial array of 16, so the index grows while versions are live.
+    checkAgainstModel(Vector.tabulate(40)(i => i * 99 / 39), NodeIdentity.bySecondDense)
+
+  /**
+    * A pool of (queue, model) pairs. Each step picks a version from anywhere in the pool -- often
+    * the newest, sometimes one far back -- applies a random operation, and adds the result to the
+    * pool. The model is the queue's specification as a plain immutable map from vertex to its
+    * queued cost, so it is persistent by construction.
+    */
+  private def checkAgainstModel[V: Ordering](vertices: Vector[V], identity: NodeIdentity[(Int, V)]): Unit =
+    given NodeIdentity[(Int, V)] = identity
+    given Ordering[(Int, V)] = Ordering.Tuple2[Int, V]
+    type Model = Map[V, Int]
+
+    def modelTake(m: Model): ((Int, V), Model) =
       val (c, v) = m.toList.map(_.swap).min
       ((c, v), m - v)
 
-    def modelOffer(m: Model, c: Int, v: String): Model =
+    def modelOffer(m: Model, c: Int, v: V): Model =
       m.get(v) match
         case Some(old) if old <= c => m
         case _ => m.updated(v, c)
 
     val random = new scala.util.Random(67)
-    val vertices = Vector.tabulate(40)(i => s"v$i")
-    val pool = scala.collection.mutable.ArrayBuffer((IndexedPrioQueue.empty[(Int, String)], Map.empty: Model))
+    val pool = scala.collection.mutable.ArrayBuffer((IndexedPrioQueue.empty[(Int, V)], Map.empty: Model))
     for _ <- 1 to 3000 do
       val i = if random.nextInt(4) == 0 then random.nextInt(pool.size) else pool.size - 1
       val (q, m) = pool(i)

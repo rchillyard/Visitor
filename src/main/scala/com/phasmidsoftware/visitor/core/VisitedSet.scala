@@ -53,10 +53,15 @@ object VisitedSet:
     * more than the node: a `(cost, vertex)` element, say, whose node is the vertex. Inside
     * `Traversal.bestFirstWeighted` this is done for you, from the queue's own identity.
     *
+    * Given a [[DenseNodeIdentity]], the set is an array of generation stamps rather than a hash
+    * set (#72); it behaves the same, immutable from the outside.
+    *
     * @param identity what makes two elements the same node
     * @tparam V the element type
     */
-  def keyed[V](identity: NodeIdentity[V]): VisitedSet[V] = KeyedVisitedSet(Set.empty, identity)
+  def keyed[V](identity: NodeIdentity[V]): VisitedSet[V] = identity match
+    case d: DenseNodeIdentity[V] @unchecked => DenseVisitedSet.empty(d)
+    case _ => KeyedVisitedSet(Set.empty, identity)
 
 /**
   * Default given: a node is the element itself.

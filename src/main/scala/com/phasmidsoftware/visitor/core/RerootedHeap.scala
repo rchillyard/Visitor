@@ -28,9 +28,10 @@ private[core] enum HeapChange[+T]:
   case RemoveKey(key: Any)
 
 /**
-  * A binary min-heap in a mutable array, with a mutable index from each node's key to its
-  * position: the representation [[IndexedPrioQueue]] wants, and could not have while every
-  * operation had to leave its predecessor intact.
+  * A binary min-heap in a mutable array, with a mutable index from each node to its position:
+  * the representation [[IndexedPrioQueue]] wants, and could not have while every operation had to
+  * leave its predecessor intact. The index is a [[PositionIndex]]: an array for a
+  * [[DenseNodeIdentity]], a hash map otherwise (#72).
   *
   * Every write goes through [[perform]], which returns the change that undoes it, and those
   * inverses are logged. [[HeapVersion]] takes the log at the end of each queue operation, and
@@ -55,7 +56,7 @@ private[core] enum HeapChange[+T]:
 private[core] final class HeapStore[T](val ord: Ordering[T], val identity: NodeIdentity[T]):
 
   private val data = mutable.ArrayBuffer.empty[T]
-  private val index = mutable.HashMap.empty[Any, Int]
+  private val index = PositionIndex(identity)
 
   // Inverses of the writes since the log was last taken, the most recent first: so applying
   // them in list order undoes the writes in reverse.
@@ -69,14 +70,14 @@ private[core] final class HeapStore[T](val ord: Ordering[T], val identity: NodeI
     require(data.nonEmpty, "head on empty heap")
     data(0)
 
-  def contains(t: T): Boolean = index.contains(identity.key(t))
+  def contains(t: T): Boolean = index.positionOf(t) >= 0
 
   /** The elements in heap-array order: for tests and `toString`, not for traversal. */
   def elements: Seq[T] = data.toSeq
 
   /** Whether the index is exactly the array's positions: for tests. */
   def consistent: Boolean =
-    index.size == data.size && data.indices.forall(i => index.get(identity.key(data(i))).contains(i))
+    index.size == data.size && data.indices.forall(i => index.positionOf(data(i)) == i)
 
   /**
     * Perform one change, without logging it, and return the change that undoes it. Rerooting
@@ -86,28 +87,29 @@ private[core] final class HeapStore[T](val ord: Ordering[T], val identity: NodeI
     case HeapChange.SetAt(i, t) =>
       val old = data(i)
       data(i) = t
-      index(identity.key(t)) = i
+      index.place(t, i)
       HeapChange.SetAt(i, old)
     case HeapChange.Append(t) =>
       data += t
-      index(identity.key(t)) = data.size - 1
+      index.place(t, data.size - 1)
       HeapChange.RemoveLast
     case HeapChange.RemoveLast =>
       val last = data.size - 1
       val t = data.remove(last)
       // If the element was copied elsewhere first, its index entry already points there.
-      val k = identity.key(t)
-      if index.get(k).contains(last) then index -= k
+      if index.positionOf(t) == last then index.remove(t)
       HeapChange.Append(t)
     case HeapChange.PutKey(k, p) =>
       // Only ever the undo of a RemoveKey, so what undoes it is that RemoveKey. Asking the index
       // instead would be wrong: an undone SetAt may already have put the key back, and the redo
       // would then never remove it.
-      index(k) = p
+      index.putKey(k, p)
       HeapChange.RemoveKey(k)
     case HeapChange.RemoveKey(k) =>
       // Removing an absent key changes nothing, so its inverse is another no-op.
-      index.remove(k).fold[HeapChange[T]](HeapChange.RemoveKey(k))(HeapChange.PutKey(k, _))
+      index.removeKey(k) match
+        case -1 => HeapChange.RemoveKey(k)
+        case p => HeapChange.PutKey(k, p)
 
   /** Hand over the inverses logged since the last call, and start a fresh log. */
   def takeLog(): List[HeapChange[T]] =
@@ -121,11 +123,11 @@ private[core] final class HeapStore[T](val ord: Ordering[T], val identity: NodeI
 
   /** As `IndexedPrioQueue.offer`: insert, or lower the queued entry if `t` sorts strictly first. */
   def offer(t: T): Unit =
-    index.get(identity.key(t)) match
-      case None =>
+    index.positionOf(t) match
+      case -1 =>
         write(HeapChange.Append(t))
         siftUp(data.size - 1, t)
-      case Some(i) =>
+      case i =>
         lower(i, t)
 
   /** As `IndexedPrioQueue.take`: remove and return the minimum. Requires a non-empty heap. */
@@ -140,15 +142,13 @@ private[core] final class HeapStore[T](val ord: Ordering[T], val identity: NodeI
 
   /** As `IndexedPrioQueue.decreaseKey`, with its rules: see there. */
   def decreaseKey(oldT: T, newT: T): Unit =
-    val oldKey = identity.key(oldT)
-    index.get(oldKey) match
-      case None =>
-      case Some(i) if ord.lteq(data(i), newT) =>
+    index.positionOf(oldT) match
+      case -1 =>
+      case i if ord.lteq(data(i), newT) =>
       // Not an improvement: a no-op, whatever newT is -- checked first, so that a harmless call
       // is never refused.
-      case Some(i) =>
-        val newKey = identity.key(newT)
-        require(newKey == oldKey || !index.contains(newKey), s"decreaseKey: $newT is already queued as a separate entry")
+      case i =>
+        require(index.sameNode(newT, oldT) || index.positionOf(newT) < 0, s"decreaseKey: $newT is already queued as a separate entry")
         lower(i, newT)
 
   // -----------------------------------------------------------------------
@@ -162,8 +162,8 @@ private[core] final class HeapStore[T](val ord: Ordering[T], val identity: NodeI
     */
   private def lower(i: Int, t: T): Unit =
     if !ord.lteq(data(i), t) then
-      val oldKey = identity.key(data(i))
-      if identity.key(t) != oldKey then write(HeapChange.RemoveKey(oldKey))
+      val old = data(i)
+      if !index.sameNode(t, old) then write(HeapChange.RemoveKey(identity.key(old)))
       siftUp(i, t)
 
   /** Settle `t` at or above position `start`, moving larger parents down into the hole. */

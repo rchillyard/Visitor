@@ -99,7 +99,18 @@ trait NodeIdentity[W]:
 
 NodeIdentity.element[W]      // a node is the element itself
 NodeIdentity.bySecond[E, V]  // a (cost, vertex) element's node is its vertex
+
+NodeIdentity.dense           // as element, for Int nodes numbered 0 … n-1
+NodeIdentity.bySecondDense[E] // as bySecond, for (cost, Int) elements numbered 0 … n-1
 ```
+
+The last two are `DenseNodeIdentity`s, which give each node a small non-negative `Int`. Declaring
+one is the whole of the change: an `IndexedPrioQueue` built with it keeps its position index in an
+array, and `VisitedSet.keyed` returns a set of generation stamps in an array, so each lookup is one
+array read instead of a hash and a probe ([#72](https://github.com/rchillyard/Visitor/issues/72)).
+In Gryphon's Dijkstra at 64,000 vertices and degree 16, that takes the queue index's hashing and
+the visited set's lookups out of the profile. Both arrays grow on demand, so no node count is
+needed, but memory follows the largest number used, so keep the numbering dense.
 
 A traversal asks this in two places, which must agree: the visited set asks whether a node has
 been settled, and an `IndexedPrioQueue` asks whether it is already queued. Both read the same

@@ -43,9 +43,9 @@ class WeightedFrontierSpec extends AnyFlatSpec with Matchers:
       frontier
 
   /** Run the traversal from vertex 0; return the cost at which each vertex was settled. */
-  private def run(watch: FrontierWatch): List[W] =
+  private def run(watch: FrontierWatch, identity: NodeIdentity[W] = summon[NodeIdentity[W]]): List[W] =
     given CostUpdate[W, IndexedPrioQueue] = watch
-    given IndexedPrioQueue[W] = IndexedPrioQueue.empty[W]
+    given IndexedPrioQueue[W] = IndexedPrioQueue.empty[W](using summon[Ordering[W]], identity)
     Traversal.bestFirstWeighted((0, 0), JournaledVisitor.withQueueJournal[W, Int]).result.map(_._1).toList
 
   /** Shortest distances from 0 by Bellman-Ford, independently of the code under test. */
@@ -79,4 +79,11 @@ class WeightedFrontierSpec extends AnyFlatSpec with Matchers:
     run(watch)
     watch.largest should be <= (n - 1)
     info(s"largest frontier: ${watch.largest} entries for $n vertices and ${n * (n - 1)} arcs")
+  }
+
+  behavior of "bestFirstWeighted with NodeIdentity.bySecondDense (#72)"
+
+  it should "settle the same vertices at the same costs, in the same order, as with bySecond" in {
+    // Dense, both the queue's index and the visited set are arrays; nothing observable may change.
+    run(new FrontierWatch, NodeIdentity.bySecondDense) shouldBe run(new FrontierWatch)
   }
